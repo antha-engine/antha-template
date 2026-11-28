@@ -11,7 +11,6 @@ import {
     MultiplayerControllerFrameEvent,
     P2pLockStepMultiplayerController,
 } from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap} from '@augment-vir/assert';
 import {applyBrand, SeededRandom} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
@@ -29,11 +28,11 @@ import {
 const playerIds = {
     blue: createMultiplayerPlayerId({
         clientId: applyBrand<ClientId>('c_blue'),
-        playerPosition: LocalPlayerPosition.One,
+        playerPosition: 1,
     }),
     green: createMultiplayerPlayerId({
         clientId: applyBrand<ClientId>('c_green'),
-        playerPosition: LocalPlayerPosition.One,
+        playerPosition: 1,
     }),
 };
 
@@ -106,12 +105,12 @@ async function createMultiplayerSimulation(
         [playerIds.blue]: {
             clientId: applyBrand<ClientId>('c_blue'),
             playerEntity: bluePlayer,
-            playerPosition: LocalPlayerPosition.One,
+            playerPosition: 1,
         },
         [playerIds.green]: {
             clientId: applyBrand<ClientId>('c_green'),
             playerEntity: greenPlayer,
-            playerPosition: LocalPlayerPosition.One,
+            playerPosition: 1,
         },
     };
 
@@ -179,7 +178,7 @@ describe(multiplayerLockstepMod.modName, () => {
         const simulation = await createMultiplayerSimulation();
         const secondBluePlayerId = createMultiplayerPlayerId({
             clientId: applyBrand<ClientId>('c_blue'),
-            playerPosition: LocalPlayerPosition.Two,
+            playerPosition: 2,
         });
 
         try {
@@ -196,14 +195,14 @@ describe(multiplayerLockstepMod.modName, () => {
                             y: 500,
                         },
                     }),
-                    playerPosition: LocalPlayerPosition.Two,
+                    playerPosition: 2,
                 },
             };
 
             simulation.engine.dispatch(
                 createMultiplayerFrameEvent([
                     {
-                        playerPosition: LocalPlayerPosition.Two,
+                        playerPosition: 2,
                         type: MultiplayerPacketType.DespawnPlayer,
                     },
                 ]),
@@ -290,7 +289,7 @@ describe(multiplayerLockstepMod.modName, () => {
         const separateSimulation = await createMultiplayerSimulation();
         const firstFrameActions = [
             {
-                playerPosition: LocalPlayerPosition.One,
+                playerPosition: 1,
                 type: MultiplayerPacketType.PlayerMovement,
                 direction: {
                     x: 1,

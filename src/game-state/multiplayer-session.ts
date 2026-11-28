@@ -2,7 +2,6 @@ import {
     defaultMultiplayerApiOrigin,
     type MultiplayerConnectionTimeoutOptions,
 } from '@antha/multiplayer-core';
-import {LocalPlayerPosition} from '@antha/util';
 import {ensureErrorAndPrependMessage, getObjectTypedValues} from '@augment-vir/common';
 import {buildUrl} from 'url-vir';
 import {DeployEnv, deployEnv} from './deploy-env.js';
@@ -24,7 +23,10 @@ export const multiplayerConnectionTimeoutOptions: MultiplayerConnectionTimeoutOp
     },
 };
 
-/** Starts a fresh local session so players can restart without a room connection. */
+/**
+ * Starts a fresh local session so players can restart without a room connection. Local players who
+ * already joined are spawned again.
+ */
 export async function startLocalGame(state: Partial<FullGameState>) {
     const multiplayerController = getMultiplayerController(state);
 
@@ -43,10 +45,18 @@ export async function startLocalGame(state: Partial<FullGameState>) {
     multiplayerController.startSingleplayer();
 
     state.menuState = undefined;
-    getMultiplayerController(state).act({
-        playerPosition: LocalPlayerPosition.One,
-        type: MultiplayerPacketType.SpawnPlayer,
-    });
+    const joinedPlayerPositions = new Set(getObjectTypedValues(state.devicePlayerMap || {}));
+
+    if (joinedPlayerPositions.size) {
+        multiplayerController.act(
+            [...joinedPlayerPositions].map((playerPosition) => {
+                return {
+                    playerPosition,
+                    type: MultiplayerPacketType.SpawnPlayer,
+                } satisfies MultiplayerPacket;
+            }),
+        );
+    }
 }
 
 /** Queues existing local players for the multiplayer session. */

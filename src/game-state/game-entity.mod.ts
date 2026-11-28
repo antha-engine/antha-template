@@ -7,7 +7,7 @@ import {type MultiplayerPacket} from './multiplayer-packet.js';
 
 type GameEntityState = GameState &
     AnthaAudioState &
-    Pick<AnthaInputBindingsModState, 'devicePlayerMap'> &
+    Pick<AnthaInputBindingsModState, 'currentInputDevices' | 'devicePlayerMap'> &
     AnthaMultiplayerP2pLockStepState<MultiplayerPacket>;
 
 /** Entity data updates run in `multiplayerLockstepMod` so every peer simulates the same frames. */

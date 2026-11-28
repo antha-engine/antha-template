@@ -13,13 +13,11 @@ import {
     type ClientId,
 } from '@antha/multiplayer-core';
 import {P2pLockStepMultiplayerController} from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap, check} from '@augment-vir/assert';
 import {
     applyBrand,
     awaitedForEach,
     createArray,
-    getObjectTypedValues,
     SeededRandom,
     type AnyObject,
 } from '@augment-vir/common';
@@ -30,18 +28,23 @@ import {type FullGameState, type GameState} from '../game-state/game-state.js';
 import {gameWorldSize} from '../game-state/game-world.js';
 import {type MultiplayerPacket} from '../game-state/multiplayer-packet.js';
 import {WorldBoundsEntity} from '../game-state/world-bounds.entity.js';
-import {PlayerEntity, playerRadius} from './player.entity.js';
+import {
+    firstPlayerPosition,
+    playerColorPalette,
+    PlayerEntity,
+    playerRadius,
+} from './player.entity.js';
 
 const localClientId = applyBrand<ClientId>('c_blue');
 
 const playerIds = {
     blue: createMultiplayerPlayerId({
         clientId: localClientId,
-        playerPosition: LocalPlayerPosition.One,
+        playerPosition: 1,
     }),
     green: createMultiplayerPlayerId({
         clientId: applyBrand<ClientId>('c_green'),
-        playerPosition: LocalPlayerPosition.Two,
+        playerPosition: 2,
     }),
 };
 
@@ -157,12 +160,14 @@ async function runSteps<State extends AnyObject>({
 }
 
 describe('player collisions', () => {
-    it('gives local players distinct colors', async () => {
+    it('gives local players distinct colors until the palette wraps', async () => {
         const {controller, entityStore} = await createPlayerEntityStore();
 
         try {
             const playerColors = await Promise.all(
-                getObjectTypedValues(LocalPlayerPosition).map(async (playerPosition, index) => {
+                createArray(playerColorPalette.length + 1, (index) => {
+                    return index + firstPlayerPosition;
+                }).map(async (playerPosition, index) => {
                     const player = await entityStore.addEntity(PlayerEntity, {
                         params: {
                             playerId: createMultiplayerPlayerId({
@@ -184,7 +189,8 @@ describe('player collisions', () => {
                 }),
             );
 
-            assert.strictEquals(new Set(playerColors).size, playerColors.length);
+            assert.strictEquals(new Set(playerColors).size, playerColorPalette.length);
+            assert.strictEquals(playerColors.at(-1), playerColors[0]);
         } finally {
             controller.destroy();
         }
@@ -395,7 +401,7 @@ describe('player collisions', () => {
                 state,
             });
 
-            /** The overlap itself pushes each player half a radius before the bounce adds ~120px. */
+            /** The overlap itself pushes each player half a radius before the bounce adds more. */
             assert.isAbove(
                 players.green.physics.getPosition().x - players.blue.physics.getPosition().x,
                 230,

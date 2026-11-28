@@ -12,14 +12,16 @@ export function moveLocalPlayers({
     localClientId: FullGameState['multiplayerP2pLockStep']['multiplayerController']['clientId'];
     state: Partial<FullGameState>;
 }>) {
-    if (state.menuState) {
-        return;
-    } else if (!state.multiplayerP2pLockStep) {
+    if (!state.multiplayerP2pLockStep) {
         throw new Error('Cannot queue local movement: missing multiplayer mod.');
     }
 
     if (!state.multiplayerP2pLockStep.multiplayerController.isConnected()) {
-        throw new Error('Cannot queue local movement: not connected.');
+        if (state.menuState) {
+            return;
+        } else {
+            throw new Error('Cannot queue local movement: not connected.');
+        }
     }
 
     getObjectTypedValues(state.players || {}).forEach((player) => {
@@ -27,15 +29,32 @@ export function moveLocalPlayers({
             return;
         }
 
-        const direction = getDirectionalInputVector({
-            activeBindings: state.activeBindings?.[player.playerPosition],
-            bindingNames: {
-                down: PlayerBinding.PlayerDown,
-                left: PlayerBinding.PlayerLeft,
-                right: PlayerBinding.PlayerRight,
-                up: PlayerBinding.PlayerUp,
-            },
-        });
+        /**
+         * Movement packets persist, so an open menu must clear held directions instead of skipping
+         * the packet.
+         */
+        const direction = state.menuState
+            ? undefined
+            : getDirectionalInputVector({
+                  activeBindings: state.activeBindings?.[player.playerPosition],
+                  bindingNames: {
+                      down: PlayerBinding.PlayerDown,
+                      left: PlayerBinding.PlayerLeft,
+                      right: PlayerBinding.PlayerRight,
+                      up: PlayerBinding.PlayerUp,
+                  },
+              });
+
+        /**
+         * Compares against the applied direction rather than the last sent one, so a direction
+         * still in flight gets corrected once it lands and a state sync can't leave a stale cache.
+         */
+        if (
+            (direction?.x ?? 0) === (player.playerEntity.params.moveDirection?.x ?? 0) &&
+            (direction?.y ?? 0) === (player.playerEntity.params.moveDirection?.y ?? 0)
+        ) {
+            return;
+        }
 
         state.multiplayerP2pLockStep?.multiplayerController.act({
             playerPosition: player.playerPosition,

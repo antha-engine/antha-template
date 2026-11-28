@@ -1,15 +1,14 @@
-import {GamepadInputDeviceKey, InputDeviceKey, NavController} from '@antha/input';
+import {InputDeviceKey, NavController} from '@antha/input';
 import {createMultiplayerId, emptyApiAndRoomConnectionState} from '@antha/multiplayer-core';
 import {
     MultiplayerControllerFrameEvent,
     P2pLockStepMultiplayerController,
 } from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
 import {describe, it, testWeb} from '@augment-vir/test';
 import {html, testIdSelector} from 'element-vir';
 import {GameMenuKey, type FullGameState} from '../game-state/game-state.js';
-import {MultiplayerPacketType, type MultiplayerPacket} from '../game-state/multiplayer-packet.js';
+import {type MultiplayerPacket} from '../game-state/multiplayer-packet.js';
 import {GamePauseMenu} from './game-pause-menu.element.js';
 import {VirGameButton} from './vir-game-button.element.js';
 
@@ -144,6 +143,32 @@ describe(GamePauseMenu.tagName, () => {
         }
     });
 
+    it('hides Quit outside the desktop app', async () => {
+        const multiplayerController = new P2pLockStepMultiplayerController<MultiplayerPacket>({
+            gameId: 'game-pause-menu-test',
+        });
+
+        try {
+            const renderedElement = await testWeb.render(html`
+                <${GamePauseMenu.assign({
+                    gameState: createGameState({
+                        multiplayerController,
+                    }),
+                })}></${GamePauseMenu}>
+            `);
+            const gamePauseMenu = assertWrap.instanceOf(renderedElement, GamePauseMenu);
+
+            assert.isNull(
+                gamePauseMenu.shadowRoot.querySelector(
+                    testIdSelector(GamePauseMenu.testIds.quitButton),
+                ),
+            );
+        } finally {
+            multiplayerController.destroy();
+            testWeb.cleanupRender();
+        }
+    });
+
     it('drops out a non-first local player instead of restarting', async () => {
         const multiplayerController = new P2pLockStepMultiplayerController<MultiplayerPacket>({
             gameId: 'game-pause-menu-test',
@@ -169,12 +194,12 @@ describe(GamePauseMenu.tagName, () => {
                         rawInputs: [],
                         value: 1,
                     },
-                    playerPosition: LocalPlayerPosition.Two,
+                    playerPosition: 2,
                 },
             },
             devicePlayerMap: {
-                [InputDeviceKey.Keyboard]: LocalPlayerPosition.One,
-                [GamepadInputDeviceKey.Gamepad1]: LocalPlayerPosition.Two,
+                [InputDeviceKey.Keyboard]: 1,
+                [0]: 2,
             },
         };
         const sentPackets: MultiplayerPacket[] = [];
@@ -217,14 +242,10 @@ describe(GamePauseMenu.tagName, () => {
                 {
                     menuState: undefined,
                     devicePlayerMap: {
-                        [InputDeviceKey.Keyboard]: LocalPlayerPosition.One,
+                        [InputDeviceKey.Keyboard]: 1,
                     },
-                    sentPackets: [
-                        {
-                            playerPosition: LocalPlayerPosition.Two,
-                            type: MultiplayerPacketType.DespawnPlayer,
-                        },
-                    ],
+                    /** The game-update mod sends the despawn once the device is released. */
+                    sentPackets: [],
                 },
             );
         } finally {

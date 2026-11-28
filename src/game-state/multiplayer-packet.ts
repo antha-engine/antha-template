@@ -5,7 +5,7 @@ import {
     type ClientId,
 } from '@antha/multiplayer-core';
 import {type MultiplayerFramePacket} from '@antha/multiplayer-p2p-lock-step';
-import {type LocalPlayerPosition} from '@antha/util';
+import {check} from '@augment-vir/assert';
 import {
     filterObject,
     getObjectTypedValues,
@@ -20,6 +20,12 @@ import {PlayerEntity, playerRadius} from '../player/player.entity.js';
 import {type FullGameState} from './game-state.js';
 import {clampToGameWorld, gameWorldSize} from './game-world.js';
 import {WorldBoundsEntity} from './world-bounds.entity.js';
+
+/**
+ * The most players a single peer may own. Bounds how many physics bodies one peer can make every
+ * other peer create.
+ */
+export const maxPlayersPerClient = 16;
 
 export enum MultiplayerPacketType {
     /** Removes a single local player that dropped out. */
@@ -43,16 +49,16 @@ export type MultiplayerStateForSync = {
 export type MultiplayerPacket =
     | {
           type: MultiplayerPacketType.PlayerMovement;
-          playerPosition: LocalPlayerPosition;
+          playerPosition: number;
           direction: Coords | undefined;
       }
     | {
           type: MultiplayerPacketType.SpawnPlayer;
-          playerPosition: LocalPlayerPosition;
+          playerPosition: number;
       }
     | {
           type: MultiplayerPacketType.DespawnPlayer;
-          playerPosition: LocalPlayerPosition;
+          playerPosition: number;
       }
     | {
           type: MultiplayerPacketType.DespawnPlayers;
@@ -159,7 +165,7 @@ export const multiplayerPacketHandlers = {
             );
         }
 
-        player.playerEntity.params.moveDirection = detail.packet.direction;
+        player.playerEntity.params.moveDirection = validateMoveDirection(detail.packet.direction);
     },
     async [MultiplayerPacketType.SpawnPlayer]({detail, state}) {
         const playerId = createMultiplayerPlayerId({
@@ -171,6 +177,14 @@ export const multiplayerPacketHandlers = {
             return;
         } else if (!state.entityStore) {
             throw new Error('Cannot add player: no entity store exists.');
+        } else if (
+            getObjectTypedValues(state.players || {}).filter((player) => {
+                return player.clientId === detail.sourceClientId;
+            }).length >= maxPlayersPerClient
+        ) {
+            throw new Error(
+                `Cannot add player '${playerId}': its peer already has the most players allowed.`,
+            );
         }
 
         const playerEntity = await state.entityStore.addEntity(PlayerEntity, {
@@ -216,6 +230,37 @@ export const multiplayerPacketHandlers = {
         ) => MaybePromise<void>
     >
 >;
+
+/** Peers send directions, so reject anything that isn't a finite vector and cap its length at 1. */
+function validateMoveDirection(direction: unknown) {
+    if (direction == undefined) {
+        return undefined;
+    } else if (
+        !check.isObject(direction) ||
+        !check.hasKeys(direction, [
+            'x',
+            'y',
+        ]) ||
+        !check.isNumber(direction.x) ||
+        !check.isNumber(direction.y) ||
+        !Number.isFinite(direction.x) ||
+        !Number.isFinite(direction.y)
+    ) {
+        throw new Error('Cannot move player: invalid direction.');
+    }
+
+    const magnitude = Math.hypot(direction.x, direction.y);
+
+    return magnitude > 1
+        ? {
+              x: direction.x / magnitude,
+              y: direction.y / magnitude,
+          }
+        : {
+              x: direction.x,
+              y: direction.y,
+          };
+}
 
 function createRandomPlayerPosition(state: Partial<FullGameState>) {
     if (state.seededRandom) {

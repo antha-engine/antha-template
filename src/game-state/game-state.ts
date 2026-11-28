@@ -8,7 +8,6 @@ import {
 } from '@antha/input';
 import {type ClientId} from '@antha/multiplayer-core';
 import {type createAnthaMultiplayerP2pLockStepMod} from '@antha/multiplayer-p2p-lock-step';
-import {type LocalPlayerPosition} from '@antha/util';
 import {type SeededRandom} from '@augment-vir/common';
 import {type GameBinding} from '../player/player-binding.js';
 import {type PlayerEntity} from '../player/player.entity.js';
@@ -35,7 +34,7 @@ export type PlayerState = {
      */
     clientId: ClientId;
     playerEntity: PlayerEntity;
-    playerPosition: LocalPlayerPosition;
+    playerPosition: number;
 };
 
 /** Holds the game-specific data shared by all engine mods. */

@@ -16,8 +16,8 @@ jobs:
         runs-on: 'ubuntu-latest'
 
         steps:
-            - uses: actions/checkout@v4.1.7
-            - uses: actions/setup-node@v4.0.3
+            - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+            - uses: actions/setup-node@1e60f620b9541d16bece96c5465dc8ee9832be0b # v4.0.3
               with:
                   node-version-file: '.nvmrc'
             - name: build
@@ -26,7 +26,7 @@ jobs:
               run: |
                   npm ci
                   npm run build
-            - uses: JamesIves/github-pages-deploy-action@v4.6.3
+            - uses: JamesIves/github-pages-deploy-action@94f3c658273cf92fb48ef99e5fbc02bd2dc642b2 # v4.6.3
               with:
                   branch: 'gh-pages'
                   folder: 'dist'

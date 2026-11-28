@@ -1,77 +1,21 @@
 import {defineAnthaMod} from '@antha/engine';
-import {markBindingActed, MenuNavBinding} from '@antha/input';
-import {createMultiplayerPlayerId, type ClientId} from '@antha/multiplayer-core';
-import {type P2pLockStepMultiplayerController} from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
-import {arrayToObject, getEnumValues} from '@augment-vir/common';
+import {claimPlayerDevices} from '@antha/input';
+import {arrayToObject, getObjectTypedKeys, getObjectTypedValues} from '@augment-vir/common';
+import {gameAudio, GameAudioKey} from '../audio/game-audio.js';
 import {moveLocalPlayers} from '../player/player-movement.js';
+import {joinInputs} from './default-bindings.js';
 import {type FullGameState} from './game-state.js';
 import {MultiplayerPacketType, type MultiplayerPacket} from './multiplayer-packet.js';
 import {startLocalGame} from './multiplayer-session.js';
 
-function addNewLocalPlayers({
-    localClientId,
-    multiplayerController,
-    state,
-}: Readonly<{
-    localClientId: ClientId;
-    multiplayerController: P2pLockStepMultiplayerController<MultiplayerPacket>;
-    state: Partial<FullGameState>;
-}>) {
-    const newLocalPlayerPositions = getEnumValues(LocalPlayerPosition).filter((playerPosition) => {
-        const menuEnterBinding = state.activeBindings?.[playerPosition]?.[MenuNavBinding.MenuEnter];
-
-        if (
-            playerPosition === LocalPlayerPosition.One ||
-            state.players?.[
-                createMultiplayerPlayerId({
-                    clientId: localClientId,
-                    playerPosition,
-                })
-            ] ||
-            !menuEnterBinding ||
-            menuEnterBinding.actCount
-        ) {
-            return false;
-        } else {
-            markBindingActed(menuEnterBinding);
-
-            return true;
-        }
-    });
-
-    if (newLocalPlayerPositions.length) {
-        multiplayerController.act(
-            newLocalPlayerPositions.map((playerPosition) => {
-                return {
-                    playerPosition,
-                    type: MultiplayerPacketType.SpawnPlayer,
-                };
-            }),
-        );
-    }
-}
-
-/** Player one can always use menus. Other local players can use them once they've joined. */
-function getAllowedPlayerMenuNavigation({
-    localClientId,
-    state,
-}: Readonly<{
-    localClientId: ClientId | undefined;
-    state: Partial<FullGameState>;
-}>) {
-    return arrayToObject(getEnumValues(LocalPlayerPosition), (playerPosition) => {
+/** Local players can use menus once they've joined. */
+function getAllowedPlayerMenuNavigation(
+    state: Readonly<Pick<Partial<FullGameState>, 'devicePlayerMap'>>,
+) {
+    return arrayToObject(getObjectTypedValues(state.devicePlayerMap || {}), (playerPosition) => {
         return {
             key: playerPosition,
-            value:
-                playerPosition === LocalPlayerPosition.One ||
-                (!!localClientId &&
-                    !!state.players?.[
-                        createMultiplayerPlayerId({
-                            clientId: localClientId,
-                            playerPosition,
-                        })
-                    ]),
+            value: true,
         };
     });
 }
@@ -95,10 +39,14 @@ export const gameUpdateMod = defineAnthaMod<
             };
         }
 
-        state.allowedPlayerMenuNavigation = getAllowedPlayerMenuNavigation({
-            localClientId: state.multiplayerP2pLockStep?.multiplayerController.getClientId(),
-            state,
-        });
+        state.allowedPlayerMenuNavigation = getAllowedPlayerMenuNavigation(state);
+
+        if (
+            !state.currentBackgroundAudio &&
+            getObjectTypedKeys(state.devicePlayerMap || {}).length
+        ) {
+            state.currentBackgroundAudio = gameAudio[GameAudioKey.GameMusic];
+        }
 
         if (!state.multiplayerP2pLockStep || !state.pixi?.pixiApplication?.screen) {
             return;
@@ -107,11 +55,43 @@ export const gameUpdateMod = defineAnthaMod<
         const localClientId = state.multiplayerP2pLockStep.multiplayerController.getClientId();
 
         if (localClientId) {
-            addNewLocalPlayers({
-                localClientId,
-                multiplayerController: state.multiplayerP2pLockStep.multiplayerController,
+            const joinedPlayerPositions = claimPlayerDevices({
+                joinInputs,
                 state,
             });
+
+            const claimedPlayerPositions = getObjectTypedValues(state.devicePlayerMap || {});
+            /**
+             * Players whose device was unplugged or dropped out. This repeats every frame until the
+             * despawn lands, which is harmless because a repeated despawn does nothing.
+             */
+            const unclaimedPlayerPositions = getObjectTypedValues(state.players || {})
+                .filter((player) => {
+                    return (
+                        player.clientId === localClientId &&
+                        !claimedPlayerPositions.includes(player.playerPosition)
+                    );
+                })
+                .map((player) => {
+                    return player.playerPosition;
+                });
+
+            if (joinedPlayerPositions.length || unclaimedPlayerPositions.length) {
+                state.multiplayerP2pLockStep.multiplayerController.act([
+                    ...unclaimedPlayerPositions.map((playerPosition) => {
+                        return {
+                            playerPosition,
+                            type: MultiplayerPacketType.DespawnPlayer,
+                        } satisfies MultiplayerPacket;
+                    }),
+                    ...joinedPlayerPositions.map((playerPosition) => {
+                        return {
+                            playerPosition,
+                            type: MultiplayerPacketType.SpawnPlayer,
+                        } satisfies MultiplayerPacket;
+                    }),
+                ]);
+            }
 
             moveLocalPlayers({
                 localClientId,

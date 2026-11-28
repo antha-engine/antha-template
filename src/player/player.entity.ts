@@ -1,19 +1,13 @@
 import {BodyType, ShapeType, type BaseEntity2d, type ViewCreation2d} from '@antha/entity-2d';
 import {Graphics} from '@antha/graphics-2d';
-import {isGamepadDeviceKey} from '@antha/input';
 import {
     extractMultiplayerPlayerIdParts,
     multiplayerPlayerIdShape,
     type MultiplayerPlayerId,
 } from '@antha/multiplayer-core';
-import {LocalPlayerPosition, selectItemByHash, StableMath} from '@antha/util';
+import {selectItemByHash, StableMath} from '@antha/util';
 import {assertWrap, check} from '@augment-vir/assert';
-import {
-    clamp,
-    getObjectTypedEntries,
-    getObjectTypedValues,
-    type AtLeastTuple,
-} from '@augment-vir/common';
+import {clamp, getObjectTypedValues, type AtLeastTuple} from '@augment-vir/common';
 import {getGamepads} from 'input-device-handler';
 import {defineShape, optionalShape} from 'object-shape-tester';
 import {GameAudioKey, playGameAudio} from '../audio/game-audio.js';
@@ -27,7 +21,10 @@ const playerBounceSpeedPxPerSecond = 3000;
 /** How long it takes momentum to fade to about a third of its speed. */
 const playerMomentumDecayMs = 40;
 
-const playerColorPalette = [
+/** Player positions count up from here as local players join. */
+export const firstPlayerPosition = 1;
+
+export const playerColorPalette = [
     '#14d7fe',
     '#30d158',
     '#ff9f0a',
@@ -61,12 +58,11 @@ function selectPlayerColor({playerId}: Readonly<{playerId: MultiplayerPlayerId}>
         key: playerIdParts.clientId,
     });
     const firstColorIndex = playerColorPalette.indexOf(firstColor);
-    const playerPositionIndex = getObjectTypedValues(LocalPlayerPosition).indexOf(
-        playerIdParts.playerPosition,
-    );
-
     return assertWrap.isDefined(
-        playerColorPalette[(firstColorIndex + playerPositionIndex) % playerColorPalette.length],
+        playerColorPalette[
+            (firstColorIndex + playerIdParts.playerPosition - firstPlayerPosition) %
+                playerColorPalette.length
+        ],
     );
 }
 
@@ -309,20 +305,17 @@ export class PlayerEntity extends defineEntity({
             return;
         }
 
-        const gamepadKey = getObjectTypedEntries(this.state.devicePlayerMap || {})
-            .map(
-                ([
-                    deviceKey,
-                    playerPosition,
-                ]) => {
-                    return playerPosition === playerIdParts.playerPosition &&
-                        isGamepadDeviceKey(deviceKey)
-                        ? deviceKey
-                        : undefined;
-                },
-            )
-            .find(check.isDefined);
-        const gamepad = gamepadKey ? getGamepads()[gamepadKey] : undefined;
+        const gamepadDevice = getObjectTypedValues(this.state.currentInputDevices).find(
+            (device) => {
+                return (
+                    check.isNumber(device.deviceKey) &&
+                    this.state.devicePlayerMap?.[device.deviceKey] === playerIdParts.playerPosition
+                );
+            },
+        );
+        const gamepad = check.isNumber(gamepadDevice?.deviceKey)
+            ? getGamepads()[gamepadDevice.deviceKey]
+            : undefined;
 
         if (!gamepad?.vibrationActuator) {
             return;

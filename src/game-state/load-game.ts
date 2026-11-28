@@ -11,8 +11,9 @@ import {
 import {createAnthaInputBindingsMod, createAnthaReadRawInputMod} from '@antha/input';
 import {ensureErrorAndPrependMessage, randomString, SeededRandom} from '@augment-vir/common';
 import {css} from 'element-vir';
-import {gameAudio, gameAudioFilesToLoad, GameAudioKey} from '../audio/game-audio.js';
+import {gameAudioFilesToLoad} from '../audio/game-audio.js';
 import {gameMenuMod, gameMenuNavMod} from '../menu/game-menu.mod.js';
+import {joinPromptMod} from '../menu/join-prompt.mod.js';
 import {PlayerEntity} from '../player/player.entity.js';
 import {defaultBindings} from './default-bindings.js';
 import {deployEnv, DeployEnv} from './deploy-env.js';
@@ -102,7 +103,6 @@ export async function bootstrapGame({
         loadSession,
     });
     state.saveState = loadedSaveState.saveState;
-    state.currentBackgroundAudio = gameAudio[GameAudioKey.GameMusic];
     state.menuState = undefined;
     state.players = {};
     state.seededRandom = SeededRandom.fromSeed(randomString());
@@ -134,11 +134,12 @@ export async function bootstrapGame({
             }),
             createAnthaInputBindingsMod({
                 bindingAssignments: defaultBindings,
-                claimPlayerOnPress: true,
+                devicePlayerMap: {},
             }),
             updateEntitiesMod,
             multiplayerLockstepMod,
             gameUpdateMod,
+            joinPromptMod,
             gameMenuNavMod,
             gameMenuMod,
             createAnthaBackgroundAudioMod(),

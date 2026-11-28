@@ -1,12 +1,11 @@
 import {nav, pushAnthaMenuState, releasePlayerDevices} from '@antha/input';
 import {createNewRoom} from '@antha/multiplayer-core';
 import {isMultiplayerRoomConnected} from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
+import {anthaDesktop} from '@antha/util';
 import {randomString, type MaybePromise} from '@augment-vir/common';
 import {css, defineElement, html, nothing, testId} from 'element-vir';
 import {LoaderAnimated24Icon, noNativeSpacing, ViraIcon, viraTheme} from 'vira';
 import {GameMenuKey, type FullGameState} from '../game-state/game-state.js';
-import {MultiplayerPacketType} from '../game-state/multiplayer-packet.js';
 import {
     createMultiplayerError,
     initializeMultiplayer,
@@ -14,11 +13,12 @@ import {
     startLocalGame,
     startMultiplayerGame,
 } from '../game-state/multiplayer-session.js';
+import {firstPlayerPosition} from '../player/player.entity.js';
 import {VirGameButton} from './vir-game-button.element.js';
 
 /**
  * Provides paused-game actions for resuming, restarting, and multiplayer setup. Players other than
- * player one get "Drop out" in place of "Restart".
+ * player one get "Drop out" in place of "Restart". "Quit" only appears in the desktop app.
  */
 export const GamePauseMenu = defineElement<{
     gameState: Partial<FullGameState>;
@@ -29,6 +29,7 @@ export const GamePauseMenu = defineElement<{
         'hostButton',
         'joinButton',
         'leaveButton',
+        'quitButton',
         'restartButton',
     ],
     state() {
@@ -195,7 +196,7 @@ export const GamePauseMenu = defineElement<{
                           testId: testIds.joinButton,
                       },
                   ]),
-            pausedBy == undefined || pausedBy === LocalPlayerPosition.One
+            pausedBy == undefined || pausedBy === firstPlayerPosition
                 ? {
                       label: 'Restart',
                       async onActivate() {
@@ -205,11 +206,8 @@ export const GamePauseMenu = defineElement<{
                   }
                 : {
                       label: 'Drop out',
+                      /** The game-update mod removes players that no longer have a device. */
                       onActivate() {
-                          inputs.gameState.multiplayerP2pLockStep?.multiplayerController.act({
-                              playerPosition: pausedBy,
-                              type: MultiplayerPacketType.DespawnPlayer,
-                          });
                           releasePlayerDevices({
                               playerPositions: [
                                   pausedBy,
@@ -220,6 +218,17 @@ export const GamePauseMenu = defineElement<{
                       },
                       testId: testIds.dropOutButton,
                   },
+            ...(anthaDesktop
+                ? [
+                      {
+                          label: 'Quit',
+                          onActivate() {
+                              anthaDesktop?.quit();
+                          },
+                          testId: testIds.quitButton,
+                      },
+                  ]
+                : []),
         ];
 
         return html`

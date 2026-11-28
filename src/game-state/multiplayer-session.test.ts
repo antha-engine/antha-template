@@ -1,12 +1,12 @@
 import {AssetLoader} from '@antha/asset';
 import {createMockPixi} from '@antha/graphics-2d';
+import {InputDeviceKey} from '@antha/input';
 import {createMultiplayerPlayerId, emptyApiAndRoomConnectionState} from '@antha/multiplayer-core';
 import {
     MultiplayerControllerFrameEvent,
     P2pLockStepMultiplayerController,
     type MultiplayerFramePacket,
 } from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
 import {describe, it} from '@augment-vir/test';
 import {PlayerEntity} from '../player/player.entity.js';
@@ -20,7 +20,7 @@ import {
 } from './multiplayer-session.js';
 
 describe(startLocalGame.name, () => {
-    it('starts with only the first local player', async () => {
+    it('spawns only the local players who already joined', async () => {
         const controller = new P2pLockStepMultiplayerController<MultiplayerPacket>({
             frameDuration: {
                 milliseconds: 1,
@@ -28,6 +28,11 @@ describe(startLocalGame.name, () => {
             gameId: 'antha-template-start-local-game-test',
         });
         const gameState: Partial<FullGameState> = {
+            devicePlayerMap: {
+                [0]: 3,
+                [InputDeviceKey.Keyboard]: 1,
+                [InputDeviceKey.Mouse]: 1,
+            },
             multiplayerP2pLockStep: {
                 connectionState: emptyApiAndRoomConnectionState,
                 multiplayerController: controller,
@@ -53,7 +58,14 @@ describe(startLocalGame.name, () => {
                 [
                     {
                         packet: {
-                            playerPosition: LocalPlayerPosition.One,
+                            playerPosition: 3,
+                            type: MultiplayerPacketType.SpawnPlayer,
+                        },
+                        sourceClientId: clientId,
+                    },
+                    {
+                        packet: {
+                            playerPosition: 1,
                             type: MultiplayerPacketType.SpawnPlayer,
                         },
                         sourceClientId: clientId,
@@ -94,7 +106,7 @@ describe(startMultiplayerGame.name, () => {
             params: {
                 playerId: createMultiplayerPlayerId({
                     clientId: localClientId,
-                    playerPosition: LocalPlayerPosition.One,
+                    playerPosition: 1,
                 }),
             },
             position: {
@@ -106,7 +118,7 @@ describe(startMultiplayerGame.name, () => {
             params: {
                 playerId: createMultiplayerPlayerId({
                     clientId: localClientId,
-                    playerPosition: LocalPlayerPosition.Two,
+                    playerPosition: 2,
                 }),
             },
             position: {
@@ -120,12 +132,12 @@ describe(startMultiplayerGame.name, () => {
             [firstPlayer.params.playerId]: {
                 clientId: localClientId,
                 playerEntity: firstPlayer,
-                playerPosition: LocalPlayerPosition.One,
+                playerPosition: 1,
             },
             [secondPlayer.params.playerId]: {
                 clientId: localClientId,
                 playerEntity: secondPlayer,
-                playerPosition: LocalPlayerPosition.Two,
+                playerPosition: 2,
             },
         };
         controller.listen(MultiplayerControllerFrameEvent, ({detail}) => {
@@ -143,14 +155,14 @@ describe(startMultiplayerGame.name, () => {
                 [
                     {
                         packet: {
-                            playerPosition: LocalPlayerPosition.One,
+                            playerPosition: 1,
                             type: MultiplayerPacketType.SpawnPlayer,
                         },
                         sourceClientId: localClientId,
                     },
                     {
                         packet: {
-                            playerPosition: LocalPlayerPosition.Two,
+                            playerPosition: 2,
                             type: MultiplayerPacketType.SpawnPlayer,
                         },
                         sourceClientId: localClientId,

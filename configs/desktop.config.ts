@@ -1,4 +1,4 @@
-import {type DesktopConfig, OperatingSystem} from '@antha/desktop';
+import {type DesktopConfig, OperatingSystem, SteamLogoPin} from '@antha/desktop';
 
 export default {
     appId: 'com.electrovir.antha-template',
@@ -18,6 +18,11 @@ export default {
             hero: 'steam-art/hero.png',
             logo: 'steam-art/logo.png',
             icon: 'steam-art/icon.png',
+        },
+        logoPosition: {
+            pin: SteamLogoPin.CenterCenter,
+            widthPercent: 40,
+            heightPercent: 50,
         },
     },
 } satisfies DesktopConfig;

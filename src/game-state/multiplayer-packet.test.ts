@@ -1,7 +1,11 @@
+import {AssetLoader} from '@antha/asset';
+import {createMockPixi} from '@antha/graphics-2d';
 import {
     createMockRoomHandlerServerApiClient,
+    createMultiplayerPlayerId,
     createNewRoom,
     MultiplayerControllerMessageEvent,
+    type ClientId,
 } from '@antha/multiplayer-core';
 import {
     MultiplayerControllerFrameEvent,
@@ -10,11 +14,24 @@ import {
     type MultiplayerFramePacket,
     type P2pLockStepMessage,
 } from '@antha/multiplayer-p2p-lock-step';
-import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
-import {getEnumValues, type MaybePromise} from '@augment-vir/common';
+import {
+    applyBrand,
+    awaitedForEach,
+    createArray,
+    getObjectTypedValues,
+    SeededRandom,
+    type MaybePromise,
+} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
-import {MultiplayerPacketType, type MultiplayerPacket} from './multiplayer-packet.js';
+import {createEntityStore} from './game-entity.mod.js';
+import {type FullGameState} from './game-state.js';
+import {
+    maxPlayersPerClient,
+    multiplayerPacketHandlers,
+    MultiplayerPacketType,
+    type MultiplayerPacket,
+} from './multiplayer-packet.js';
 
 class TestDataChannel extends EventTarget {
     public close() {}
@@ -124,7 +141,12 @@ async function withMockPeerConnection(callback: () => MaybePromise<void>) {
 }
 
 function createSpawnPackets() {
-    return getEnumValues(LocalPlayerPosition).map((playerPosition) => {
+    return [
+        1,
+        2,
+        3,
+        4,
+    ].map((playerPosition) => {
         return {
             playerPosition,
             type: MultiplayerPacketType.SpawnPlayer,
@@ -253,5 +275,120 @@ describe(MultiplayerPacketType.SpawnPlayer, () => {
                 member.destroy();
             }
         });
+    });
+});
+
+const remoteClientId = applyBrand<ClientId>('c_remote');
+
+async function createHandlerState() {
+    const state: Partial<FullGameState> = {
+        players: {},
+        seededRandom: SeededRandom.fromSeed('multiplayer-packet-handler-test'),
+    };
+
+    state.entityStore = await createEntityStore({
+        assetLoader: new AssetLoader(),
+        pixi: createMockPixi(),
+        state,
+    });
+
+    return state;
+}
+
+async function handleRemotePacket({
+    packet,
+    state,
+}: Readonly<{
+    packet: MultiplayerPacket;
+    state: Partial<FullGameState>;
+}>) {
+    await multiplayerPacketHandlers[packet.type]({
+        detail: {
+            packet,
+            sourceClientId: remoteClientId,
+        },
+        state,
+    });
+}
+
+describe('multiplayerPacketHandlers', () => {
+    it('stops a single peer from spawning too many players', async () => {
+        const state = await createHandlerState();
+
+        await awaitedForEach(
+            createArray(maxPlayersPerClient, (index) => {
+                return index + 1;
+            }),
+            async (playerPosition) => {
+                await handleRemotePacket({
+                    packet: {
+                        playerPosition,
+                        type: MultiplayerPacketType.SpawnPlayer,
+                    },
+                    state,
+                });
+            },
+        );
+
+        await assert.throws(
+            handleRemotePacket({
+                packet: {
+                    playerPosition: maxPlayersPerClient + 1,
+                    type: MultiplayerPacketType.SpawnPlayer,
+                },
+                state,
+            }),
+        );
+        assert.isLengthExactly(getObjectTypedValues(state.players || {}), maxPlayersPerClient);
+    });
+
+    it('caps movement length and rejects non-finite directions', async () => {
+        const state = await createHandlerState();
+
+        await handleRemotePacket({
+            packet: {
+                playerPosition: 1,
+                type: MultiplayerPacketType.SpawnPlayer,
+            },
+            state,
+        });
+        await handleRemotePacket({
+            packet: {
+                direction: {
+                    x: 30,
+                    y: 40,
+                },
+                playerPosition: 1,
+                type: MultiplayerPacketType.PlayerMovement,
+            },
+            state,
+        });
+
+        const player = assertWrap.isDefined(
+            state.players?.[
+                createMultiplayerPlayerId({
+                    clientId: remoteClientId,
+                    playerPosition: 1,
+                })
+            ],
+        );
+
+        assert.deepEquals(player.playerEntity.params.moveDirection, {
+            x: 0.6,
+            y: 0.8,
+        });
+        await assert.throws(
+            handleRemotePacket({
+                packet: {
+                    direction: {
+                        x: Number.NaN,
+                        y: 0,
+                    },
+                    playerPosition: 1,
+                    type: MultiplayerPacketType.PlayerMovement,
+                },
+                state,
+            }),
+        );
     });
 });
