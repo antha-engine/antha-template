@@ -1,39 +1,31 @@
-import {type ModExecuteParams} from '@antha/engine';
-import {
-    position2dParamsShape,
-    type BaseEntity2d,
-    type Collision,
-    type ViewCreation2d,
-} from '@antha/entity-2d';
+import {BodyType, ShapeType, type BaseEntity2d, type ViewCreation2d} from '@antha/entity-2d';
 import {Graphics} from '@antha/graphics-2d';
-import {defaultPlayerGamepads} from '@antha/input';
+import {isGamepadDeviceKey} from '@antha/input';
 import {
     extractMultiplayerPlayerIdParts,
     multiplayerPlayerIdShape,
     type MultiplayerPlayerId,
 } from '@antha/multiplayer-core';
 import {LocalPlayerPosition, selectItemByHash, StableMath} from '@antha/util';
-import {assertWrap} from '@augment-vir/assert';
-import {clamp, getObjectTypedValues, type AtLeastTuple, type Coords} from '@augment-vir/common';
-import {Circle} from 'detect-collisions';
+import {assertWrap, check} from '@augment-vir/assert';
+import {
+    clamp,
+    getObjectTypedEntries,
+    getObjectTypedValues,
+    type AtLeastTuple,
+} from '@augment-vir/common';
 import {getGamepads} from 'input-device-handler';
-import {intersectShape} from 'object-shape-tester';
+import {defineShape, optionalShape} from 'object-shape-tester';
 import {GameAudioKey, playGameAudio} from '../audio/game-audio.js';
 import {defineEntity} from '../game-state/game-entity.mod.js';
-import {clampToGameWorld} from '../game-state/game-world.js';
+import {WorldBoundsEntity} from '../game-state/world-bounds.entity.js';
 
 export const playerRadius = 18;
 
-export function clampPlayer({
-    position,
-}: Readonly<{
-    position: Coords;
-}>) {
-    return clampToGameWorld({
-        edgeOffset: playerRadius,
-        position,
-    });
-}
+const playerSpeedPxPerSecond = 600;
+const playerBounceSpeedPxPerSecond = 3000;
+/** How long it takes momentum to fade to about a third of its speed. */
+const playerMomentumDecayMs = 40;
 
 const playerColorPalette = [
     '#14d7fe',
@@ -53,12 +45,6 @@ const playerColorPalette = [
     '#a66a00',
     '#848482',
 ] as const satisfies Readonly<AtLeastTuple<string, 4>>;
-
-const playerCollisionBounceSpeedPxPerMs = 3;
-const playerCollisionBounceDurationMs = 160;
-const playerCollisionBounceDecayMs = 40;
-/** Softens lockstep position changes without affecting authoritative state. */
-const playerRenderInterpolationDurationMs = 30;
 
 const playerCollisionAudio = [
     GameAudioKey.PlayerCollisionOne,
@@ -84,76 +70,70 @@ function selectPlayerColor({playerId}: Readonly<{playerId: MultiplayerPlayerId}>
     );
 }
 
-/** Converts a player entity collision into a vector for bouncing the entities apart. */
-function createPlayerCollisionOverlapVector({
-    collision,
-    firstPlayerId,
-    secondPlayerId,
-}: Readonly<{
-    collision: Readonly<Collision>;
-    firstPlayerId: string;
-    secondPlayerId: string;
-}>) {
-    if (collision.overlapV.x || collision.overlapV.y) {
-        return collision.overlapV;
-    }
-
-    return {
-        x: firstPlayerId < secondPlayerId ? collision.overlap : -collision.overlap,
-        y: 0,
-    };
-}
-
-function createPlayerCollisionBounceVector({
-    overlapVector,
-}: Readonly<{
-    overlapVector: Coords;
-}>) {
-    const overlapMagnitude = StableMath.hypot([
-        overlapVector.x,
-        overlapVector.y,
-    ]);
-
-    return {
-        x: (-overlapVector.x / overlapMagnitude) * playerCollisionBounceSpeedPxPerMs,
-        y: (-overlapVector.y / overlapMagnitude) * playerCollisionBounceSpeedPxPerMs,
-    };
-}
-
-/** The player's entity. Handles collision and rendering. */
+/**
+ * The player's entity. Physics keeps it out of walls and other players; this class moves and
+ * bounces it.
+ */
 export class PlayerEntity extends defineEntity({
     key: 'PlayerEntity',
-    paramsShape: intersectShape(position2dParamsShape, {
+    paramsShape: defineShape({
         playerId: multiplayerPlayerIdShape,
+        /** The joystick direction this player is holding, no longer than 1. */
+        moveDirection: optionalShape(
+            {
+                x: 0,
+                y: 0,
+            },
+            {
+                alsoUndefined: true,
+            },
+        ),
+        /** The velocity that the controls added to the body in the last step. */
+        controlVelocity: optionalShape(
+            {
+                x: 0,
+                y: 0,
+            },
+            {
+                alsoUndefined: true,
+            },
+        ),
+        /** The rest of the body's velocity as of the last step: bounces and pushes from physics. */
+        momentum: optionalShape(
+            {
+                x: 0,
+                y: 0,
+            },
+            {
+                alsoUndefined: true,
+            },
+        ),
     }),
-    paramsMap: {
-        hitbox: {
-            x: true,
-            y: true,
+    physics: {
+        type: BodyType.Dynamic,
+        motionLocks: {
+            angularZ: true,
         },
+        shapes: [
+            {
+                type: ShapeType.Circle,
+                radius: playerRadius,
+                material: {
+                    friction: 0,
+                    /** Walls never bounce. Players bounce off each other in `contactStart`. */
+                    restitution: 0,
+                },
+            },
+        ],
     },
-    collidesWith: {
-        collidesWithSelf: true,
-    },
+    touchesSelf: true,
+    touches: [
+        WorldBoundsEntity,
+    ],
 }) {
-    protected bounceVectors: Array<Coords & {remainingDurationMs: number}> = [];
-
     public override createView(): ViewCreation2d {
         return {
-            hitbox: new Circle(
-                {
-                    x: 0,
-                    y: 0,
-                },
-                playerRadius,
-            ),
-            view: new Graphics({
-                position: {
-                    x: this.params.x,
-                    y: this.params.y,
-                },
-            })
-                .clear()
+            view: new Graphics()
                 .circle(0, 0, playerRadius)
                 .fill({
                     color: selectPlayerColor({
@@ -167,73 +147,145 @@ export class PlayerEntity extends defineEntity({
         };
     }
 
-    public override update({msSinceLastExecute}: Readonly<ModExecuteParams>) {
-        this.bounceVectors = this.bounceVectors.flatMap((bounceVector) => {
-            const bounceElapsedMs = Math.min(msSinceLastExecute, bounceVector.remainingDurationMs);
-            const decayMultiplier = StableMath.exp(-bounceElapsedMs / playerCollisionBounceDecayMs);
-            const bounceDistanceMultiplier = playerCollisionBounceDecayMs * (1 - decayMultiplier);
-            const remainingDurationMs = bounceVector.remainingDurationMs - bounceElapsedMs;
+    /**
+     * Swaps last step's control velocity for the current one, leaving the rest of the body's
+     * velocity to Box2D. Releasing the controls stops a player at once, while bounces carry on and
+     * fade.
+     */
+    public override update() {
+        const velocity = this.physics.getVelocity();
+        const momentum = this.params.momentum ?? {
+            x: 0,
+            y: 0,
+        };
+        const lastControl = this.params.controlVelocity ?? {
+            x: 0,
+            y: 0,
+        };
+        const lastControlSquared = lastControl.x ** 2 + lastControl.y ** 2;
+        /**
+         * How much of last step's control velocity the body still has. A wall or player in the way
+         * takes it away, and subtracting the full control then would push the player backwards.
+         */
+        const controlLeft = lastControlSquared
+            ? clamp(
+                  ((velocity.x - momentum.x) * lastControl.x +
+                      (velocity.y - momentum.y) * lastControl.y) /
+                      lastControlSquared,
+                  {
+                      min: 0,
+                      max: 1,
+                  },
+              )
+            : 0;
+        const decay = StableMath.exp(
+            -this.entityStore.stepDuration.milliseconds / playerMomentumDecayMs,
+        );
+        const stepSeconds = this.entityStore.stepDuration.milliseconds / 1000;
+        const contacts = this.physics.getContacts();
+        /**
+         * Controls only close the gap to whatever the player touches. Pressing on into a wall sinks
+         * the player into it a little, which also puts it off the line of other players there.
+         */
+        const newControl = contacts.reduce(
+            (control, contact) => {
+                const speedInto = -(control.x * contact.normal.x + control.y * contact.normal.y);
+                const excessSpeed = speedInto - Math.max(contact.separation, 0) / stepSeconds;
 
-            this.params.x += bounceVector.x * bounceDistanceMultiplier;
-            this.params.y += bounceVector.y * bounceDistanceMultiplier;
-
-            return remainingDurationMs > 0
-                ? [
-                      {
-                          ...bounceVector,
-                          remainingDurationMs,
-                          x: bounceVector.x * decayMultiplier,
-                          y: bounceVector.y * decayMultiplier,
-                      },
-                  ]
-                : [];
-        });
-        this.clampPosition();
-    }
-
-    /** Advances only the Pixi view toward this player's authoritative position. */
-    public override render({
-        msSinceLastExecute,
-    }: Readonly<Pick<ModExecuteParams, 'msSinceLastExecute'>>) {
-        const interpolationProgress = clamp(
-            msSinceLastExecute / playerRenderInterpolationDurationMs,
+                return excessSpeed > 0
+                    ? {
+                          x: control.x + contact.normal.x * excessSpeed,
+                          y: control.y + contact.normal.y * excessSpeed,
+                      }
+                    : control;
+            },
             {
-                min: 0,
-                max: 1,
+                x: (this.params.moveDirection?.x ?? 0) * playerSpeedPxPerSecond,
+                y: (this.params.moveDirection?.y ?? 0) * playerSpeedPxPerSecond,
             },
         );
+        /**
+         * Box2D pushes overlapping players apart along their centers, and two players lined up
+         * along a wall are always a hair off its line. Each bounce would then tip them further off
+         * it, until one ends up under the other. So momentum never carries a player away from a
+         * wall, and a player that isn't steering away gets pulled back against it.
+         */
+        const newMomentum = contacts
+            .filter((contact) => contact.otherBodyType === BodyType.Static)
+            .reduce(
+                (momentumLeft, contact) => {
+                    const speedAway =
+                        momentumLeft.x * contact.normal.x + momentumLeft.y * contact.normal.y;
+                    const isSteeringAway =
+                        newControl.x * contact.normal.x + newControl.y * contact.normal.y > 0;
+                    const speedAwayChange =
+                        Math.min(
+                            speedAway,
+                            isSteeringAway ? 0 : -Math.max(contact.separation, 0) / stepSeconds,
+                        ) - speedAway;
 
-        this.view.x += (this.params.x - this.view.x) * interpolationProgress;
-        this.view.y += (this.params.y - this.view.y) * interpolationProgress;
+                    return {
+                        x: momentumLeft.x + contact.normal.x * speedAwayChange,
+                        y: momentumLeft.y + contact.normal.y * speedAwayChange,
+                    };
+                },
+                {
+                    x: (velocity.x - lastControl.x * controlLeft) * decay,
+                    y: (velocity.y - lastControl.y * controlLeft) * decay,
+                },
+            );
+
+        this.params.momentum = newMomentum;
+        this.params.controlVelocity = newControl;
+        this.physics.setVelocity({
+            x: newMomentum.x + newControl.x,
+            y: newMomentum.y + newControl.y,
+        });
     }
 
-    public override collide(otherEntity: BaseEntity2d, collision: Readonly<Collision>): void {
-        if (!(otherEntity instanceof PlayerEntity) || !collision.overlap) {
+    public override contactStart(otherEntity: BaseEntity2d) {
+        if (!(otherEntity instanceof PlayerEntity)) {
             return;
         }
 
-        const overlapVector = createPlayerCollisionOverlapVector({
-            collision,
-            firstPlayerId: this.params.playerId,
-            secondPlayerId: otherEntity.params.playerId,
+        const position = this.physics.getPosition();
+        const otherPosition = otherEntity.physics.getPosition();
+        const away = {
+            x: position.x - otherPosition.x,
+            y: position.y - otherPosition.y,
+        };
+        const distance = StableMath.hypot([
+            away.x,
+            away.y,
+        ]);
+        /** Players at the exact same spot still need to push apart, in opposite directions. */
+        const direction = distance
+            ? {
+                  x: away.x / distance,
+                  y: away.y / distance,
+              }
+            : {
+                  x: this.params.playerId < otherEntity.params.playerId ? -1 : 1,
+                  y: 0,
+              };
+
+        const bounce = {
+            x: direction.x * playerBounceSpeedPxPerSecond,
+            y: direction.y * playerBounceSpeedPxPerSecond,
+        };
+        const mass = this.physics.getMass();
+
+        this.physics.applyImpulse({
+            x: bounce.x * mass,
+            y: bounce.y * mass,
         });
+        /** Keeps `update()` from mistaking the bounce for control velocity. */
+        this.params.momentum = {
+            x: (this.params.momentum?.x ?? 0) + bounce.x,
+            y: (this.params.momentum?.y ?? 0) + bounce.y,
+        };
 
-        this.params.x -= overlapVector.x / 2;
-        this.params.y -= overlapVector.y / 2;
-        this.clampPosition();
-        const collisionBounceVector = createPlayerCollisionBounceVector({
-            overlapVector,
-        });
-
-        this.bounceVectors = [
-            ...this.bounceVectors,
-            {
-                remainingDurationMs: playerCollisionBounceDurationMs,
-                x: collisionBounceVector.x,
-                y: collisionBounceVector.y,
-            },
-        ];
-
+        /** Both players get this hook, but the pair should only make one sound. */
         if (this.params.playerId < otherEntity.params.playerId) {
             const collisionAudio = assertWrap.isDefined(
                 playerCollisionAudio[
@@ -247,18 +299,6 @@ export class PlayerEntity extends defineEntity({
         this.vibrateController();
     }
 
-    protected clampPosition() {
-        const position = clampPlayer({
-            position: {
-                x: this.params.x,
-                y: this.params.y,
-            },
-        });
-
-        this.params.x = position.x;
-        this.params.y = position.y;
-    }
-
     protected vibrateController() {
         const localClientId = this.state.multiplayerP2pLockStep.multiplayerController.getClientId();
         const playerIdParts = extractMultiplayerPlayerIdParts({
@@ -269,7 +309,20 @@ export class PlayerEntity extends defineEntity({
             return;
         }
 
-        const gamepad = getGamepads()[defaultPlayerGamepads[playerIdParts.playerPosition]];
+        const gamepadKey = getObjectTypedEntries(this.state.devicePlayerMap || {})
+            .map(
+                ([
+                    deviceKey,
+                    playerPosition,
+                ]) => {
+                    return playerPosition === playerIdParts.playerPosition &&
+                        isGamepadDeviceKey(deviceKey)
+                        ? deviceKey
+                        : undefined;
+                },
+            )
+            .find(check.isDefined);
+        const gamepad = gamepadKey ? getGamepads()[gamepadKey] : undefined;
 
         if (!gamepad?.vibrationActuator) {
             return;

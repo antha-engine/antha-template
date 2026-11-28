@@ -1,4 +1,4 @@
-import {type SerializedEntity2d} from '@antha/entity-2d';
+import {type EntitySnapshot2d} from '@antha/entity-2d';
 import {
     createMultiplayerPlayerId,
     extractMultiplayerPlayerIdParts,
@@ -12,19 +12,21 @@ import {
     removeUndefinedValues,
     SeededRandom,
     typedObjectFromEntries,
+    type Coords,
     type MaybePromise,
     type SeededRandomState,
 } from '@augment-vir/common';
-import {clampPlayer, PlayerEntity} from '../player/player.entity.js';
+import {PlayerEntity, playerRadius} from '../player/player.entity.js';
 import {type FullGameState} from './game-state.js';
-import {gameWorldSize} from './game-world.js';
+import {clampToGameWorld, gameWorldSize} from './game-world.js';
+import {WorldBoundsEntity} from './world-bounds.entity.js';
 
 export enum MultiplayerPacketType {
     /** Removes a single local player that dropped out. */
     DespawnPlayer = 'despawn-player',
     /** Removes every player owned by a peer has left the session. */
     DespawnPlayers = 'despawn-players',
-    /** Moves a single player. */
+    /** Sets the direction a single player is holding. */
     PlayerMovement = 'player-movement',
     /** Creates a player, triggered by a new local controller joining. */
     SpawnPlayer = 'spawn-player',
@@ -32,7 +34,8 @@ export enum MultiplayerPacketType {
 
 /** Carries a complete entity and random-state snapshot to a newly connected peer. */
 export type MultiplayerStateForSync = {
-    entities: SerializedEntity2d[];
+    /** Leaves out `physicsState`, which isn't JSON. */
+    entities: Omit<EntitySnapshot2d, 'physicsState'>;
     randomState: SeededRandomState;
 };
 
@@ -41,8 +44,7 @@ export type MultiplayerPacket =
     | {
           type: MultiplayerPacketType.PlayerMovement;
           playerPosition: LocalPlayerPosition;
-          x: number;
-          y: number;
+          direction: Coords | undefined;
       }
     | {
           type: MultiplayerPacketType.SpawnPlayer;
@@ -90,11 +92,12 @@ export async function loadStateSync({
     state.entityStore.registerEntities({
         entities: [
             PlayerEntity,
+            WorldBoundsEntity,
         ],
     });
 
     state.players = typedObjectFromEntries(
-        (await state.entityStore.loadSnapshot(stateSync.entities))
+        (await state.entityStore.loadSnapshot(stateSync.entities)).entities
             .filter((entity) => entity instanceof PlayerEntity)
             .map((playerEntity) => {
                 const playerIdParts = extractMultiplayerPlayerIdParts({
@@ -156,16 +159,7 @@ export const multiplayerPacketHandlers = {
             );
         }
 
-        const position = {
-            x: player.playerEntity.params.x + detail.packet.x,
-            y: player.playerEntity.params.y + detail.packet.y,
-        };
-        const newPosition = clampPlayer({
-            position,
-        });
-
-        player.playerEntity.params.x = newPosition.x;
-        player.playerEntity.params.y = newPosition.y;
+        player.playerEntity.params.moveDirection = detail.packet.direction;
     },
     async [MultiplayerPacketType.SpawnPlayer]({detail, state}) {
         const playerId = createMultiplayerPlayerId({
@@ -180,8 +174,10 @@ export const multiplayerPacketHandlers = {
         }
 
         const playerEntity = await state.entityStore.addEntity(PlayerEntity, {
-            ...createRandomPlayerPosition(state),
-            playerId,
+            params: {
+                playerId,
+            },
+            position: createRandomPlayerPosition(state),
         });
 
         state.players = {
@@ -223,7 +219,8 @@ export const multiplayerPacketHandlers = {
 
 function createRandomPlayerPosition(state: Partial<FullGameState>) {
     if (state.seededRandom) {
-        return clampPlayer({
+        return clampToGameWorld({
+            edgeOffset: playerRadius,
             position: {
                 x: state.seededRandom.next() * gameWorldSize.width,
                 y: state.seededRandom.next() * gameWorldSize.height,

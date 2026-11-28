@@ -1,4 +1,4 @@
-import {nav, pushAnthaMenuState} from '@antha/input';
+import {nav, pushAnthaMenuState, releasePlayerDevices} from '@antha/input';
 import {createNewRoom} from '@antha/multiplayer-core';
 import {isMultiplayerRoomConnected} from '@antha/multiplayer-p2p-lock-step';
 import {LocalPlayerPosition} from '@antha/util';
@@ -123,8 +123,8 @@ export const GamePauseMenu = defineElement<{
                 ? [
                       {
                           label: 'Leave',
-                          onActivate() {
-                              startLocalGame(inputs.gameState);
+                          async onActivate() {
+                              await startLocalGame(inputs.gameState);
                           },
                           testId: testIds.leaveButton,
                       },
@@ -198,8 +198,8 @@ export const GamePauseMenu = defineElement<{
             pausedBy == undefined || pausedBy === LocalPlayerPosition.One
                 ? {
                       label: 'Restart',
-                      onActivate() {
-                          startLocalGame(inputs.gameState);
+                      async onActivate() {
+                          await startLocalGame(inputs.gameState);
                       },
                       testId: testIds.restartButton,
                   }
@@ -209,6 +209,12 @@ export const GamePauseMenu = defineElement<{
                           inputs.gameState.multiplayerP2pLockStep?.multiplayerController.act({
                               playerPosition: pausedBy,
                               type: MultiplayerPacketType.DespawnPlayer,
+                          });
+                          releasePlayerDevices({
+                              playerPositions: [
+                                  pausedBy,
+                              ],
+                              state: inputs.gameState,
                           });
                           inputs.gameState.menuState = undefined;
                       },

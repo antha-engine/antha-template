@@ -1,0 +1,50 @@
+name: desktop-release
+
+on:
+    push:
+        branches:
+            - dev
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    desktop-builds:
+        # Only macOS can build all three platforms.
+        runs-on: macos-latest
+        steps:
+            - uses: actions/checkout@v4.1.7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v4.0.3
+              with:
+                  node-version-file: '.nvmrc'
+                  cache: 'npm'
+            - run: npm ci
+            - run: npm run build:desktop
+            - uses: actions/upload-artifact@v7.0.2
+              with:
+                  name: desktop-builds
+                  path: |
+                      dist-desktop/*.zip
+                      dist-desktop/*.tar.gz
+                  if-no-files-found: error
+    desktop-release:
+        # Kept apart from the build so dependency code never runs with a token that can write.
+        needs: desktop-builds
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/download-artifact@v8.0.2
+              with:
+                  name: desktop-builds
+                  path: desktop-builds
+            # Git warns about refs named with a full 40-character hash, so the tag is the short one.
+            - run: gh release create "${GITHUB_SHA::7}" desktop-builds/* --title "${GITHUB_SHA::7}" --target "$GITHUB_SHA" --generate-notes --repo "$GITHUB_REPOSITORY"
+              env:
+                  GH_TOKEN: ${{ github.token }}

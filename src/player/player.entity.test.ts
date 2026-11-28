@@ -5,7 +5,7 @@ import {
     type ModExecuteParams,
     type ModInstanceId,
 } from '@antha/engine';
-import {EntityStore2d} from '@antha/entity-2d';
+import {type EntityStore2d} from '@antha/entity-2d';
 import {createMockPixi} from '@antha/graphics-2d';
 import {
     createMultiplayerPlayerId,
@@ -15,13 +15,22 @@ import {
 import {P2pLockStepMultiplayerController} from '@antha/multiplayer-p2p-lock-step';
 import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap, check} from '@augment-vir/assert';
-import {applyBrand, getObjectTypedValues, SeededRandom, type AnyObject} from '@augment-vir/common';
+import {
+    applyBrand,
+    awaitedForEach,
+    createArray,
+    getObjectTypedValues,
+    SeededRandom,
+    type AnyObject,
+} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
 import {Graphics} from 'pixi.js';
+import {createEntityStore} from '../game-state/game-entity.mod.js';
 import {type FullGameState, type GameState} from '../game-state/game-state.js';
-import {clampToGameWorld, gameWorldSize} from '../game-state/game-world.js';
+import {gameWorldSize} from '../game-state/game-world.js';
 import {type MultiplayerPacket} from '../game-state/multiplayer-packet.js';
-import {clampPlayer, PlayerEntity, playerRadius} from './player.entity.js';
+import {WorldBoundsEntity} from '../game-state/world-bounds.entity.js';
+import {PlayerEntity, playerRadius} from './player.entity.js';
 
 const localClientId = applyBrand<ClientId>('c_blue');
 
@@ -61,7 +70,7 @@ function createEntityUpdateParams<State extends AnyObject>({
     } satisfies ModExecuteParams<State>;
 }
 
-function createPlayerEntityStore({
+async function createPlayerEntityStore({
     isMultiplayerRoomConnected = false,
 }: Readonly<{
     isMultiplayerRoomConnected?: boolean | undefined;
@@ -93,7 +102,7 @@ function createPlayerEntityStore({
 
     return {
         controller,
-        entityStore: new EntityStore2d({
+        entityStore: await createEntityStore({
             assetLoader: new AssetLoader(),
             pixi: createMockPixi(),
             state,
@@ -102,20 +111,69 @@ function createPlayerEntityStore({
     };
 }
 
+async function addOverlappingPlayers(entityStore: EntityStore2d) {
+    return {
+        blue: await entityStore.addEntity(PlayerEntity, {
+            params: {
+                playerId: playerIds.blue,
+            },
+            position: {
+                x: 100,
+                y: 100,
+            },
+        }),
+        green: await entityStore.addEntity(PlayerEntity, {
+            params: {
+                playerId: playerIds.green,
+            },
+            position: {
+                x: 100 + playerRadius,
+                y: 100,
+            },
+        }),
+    };
+}
+
+async function runSteps<State extends AnyObject>({
+    count,
+    entityStore,
+    state,
+}: Readonly<{
+    count: number;
+    entityStore: EntityStore2d;
+    state: Partial<State>;
+}>) {
+    await awaitedForEach(
+        createArray(count, () => undefined),
+        async () => {
+            await entityStore.updateAllEntities(
+                createEntityUpdateParams({
+                    msSinceLastExecute: 0,
+                    state,
+                }),
+            );
+        },
+    );
+}
+
 describe('player collisions', () => {
     it('gives local players distinct colors', async () => {
-        const {controller, entityStore} = createPlayerEntityStore();
+        const {controller, entityStore} = await createPlayerEntityStore();
 
         try {
             const playerColors = await Promise.all(
                 getObjectTypedValues(LocalPlayerPosition).map(async (playerPosition, index) => {
                     const player = await entityStore.addEntity(PlayerEntity, {
-                        playerId: createMultiplayerPlayerId({
-                            clientId: localClientId,
-                            playerPosition,
-                        }),
-                        x: 100 + index * playerRadius * 3,
-                        y: 100,
+                        params: {
+                            playerId: createMultiplayerPlayerId({
+                                clientId: localClientId,
+                                playerPosition,
+                            }),
+                        },
+                        position: {
+                            x: 100 + index * playerRadius * 3,
+                            y: 100,
+                        },
                     });
 
                     assert.instanceOf(player.view, Graphics);
@@ -132,20 +190,25 @@ describe('player collisions', () => {
         }
     });
 
-    it('updates visual positions without delaying authoritative positions', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore();
+    it('copies body positions to views when rendering', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
         try {
             const player = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
+                params: {
+                    playerId: playerIds.blue,
+                },
+                position: {
+                    x: 100,
+                    y: 100,
+                },
             });
 
-            player.params.x = 200;
-            player.params.y = 300;
-
-            await entityStore.updateAllEntities(
+            player.physics.setPosition({
+                x: 200,
+                y: 300,
+            });
+            await entityStore.renderAllEntities(
                 createEntityUpdateParams({
                     msSinceLastExecute: 0,
                     state,
@@ -154,45 +217,12 @@ describe('player collisions', () => {
 
             assert.deepEquals(
                 {
-                    hitbox: {
-                        x: assertWrap.isDefined(player.hitbox).x,
-                        y: assertWrap.isDefined(player.hitbox).y,
-                    },
-                    params: player.params,
-                    view: {
-                        x: player.view.x,
-                        y: player.view.y,
-                    },
-                },
-                {
-                    hitbox: {
-                        x: 200,
-                        y: 300,
-                    },
-                    params: {
-                        playerId: playerIds.blue,
-                        x: 200,
-                        y: 300,
-                    },
-                    view: {
-                        x: 100,
-                        y: 100,
-                    },
-                },
-            );
-
-            player.render({
-                msSinceLastExecute: 15,
-            });
-
-            assert.deepEquals(
-                {
                     x: player.view.x,
                     y: player.view.y,
                 },
                 {
-                    x: 150,
-                    y: 200,
+                    x: 200,
+                    y: 300,
                 },
             );
         } finally {
@@ -200,20 +230,11 @@ describe('player collisions', () => {
         }
     });
 
-    it('separates overlapping players through the entity collision suite', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore();
+    it('pushes overlapping players apart', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
         try {
-            const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
-            });
-            const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.green,
-                x: 100 + playerRadius,
-                y: 100,
-            });
+            const players = await addOverlappingPlayers(entityStore);
             const expectedSeededRandom = state.seededRandom.clone();
 
             expectedSeededRandom.next();
@@ -225,46 +246,21 @@ describe('player collisions', () => {
                 }),
             );
 
-            assert.deepEquals(
-                {
-                    bluePlayer: bluePlayer.params,
-                    greenPlayer: greenPlayer.params,
-                },
-                {
-                    bluePlayer: {
-                        playerId: playerIds.blue,
-                        x: 91,
-                        y: 100,
-                    },
-                    greenPlayer: {
-                        playerId: playerIds.green,
-                        x: 127,
-                        y: 100,
-                    },
-                },
-            );
+            assert.isBelow(players.blue.physics.getPosition().x, 100);
+            assert.isAbove(players.green.physics.getPosition().x, 100 + playerRadius);
             assert.deepEquals(state.seededRandom.exportState(), expectedSeededRandom.exportState());
         } finally {
             controller.destroy();
         }
     });
 
-    it('separates overlapping players while in a multiplayer room', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore({
+    it('pushes overlapping players apart while in a multiplayer room', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore({
             isMultiplayerRoomConnected: true,
         });
 
         try {
-            const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
-            });
-            const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.green,
-                x: 100 + playerRadius,
-                y: 100,
-            });
+            const players = await addOverlappingPlayers(entityStore);
             const expectedSeededRandom = state.seededRandom.clone();
 
             expectedSeededRandom.next();
@@ -276,44 +272,35 @@ describe('player collisions', () => {
                 }),
             );
 
-            assert.deepEquals(
-                {
-                    bluePlayer: bluePlayer.params,
-                    greenPlayer: greenPlayer.params,
-                    randomState: state.seededRandom.exportState(),
-                },
-                {
-                    bluePlayer: {
-                        playerId: playerIds.blue,
-                        x: 91,
-                        y: 100,
-                    },
-                    greenPlayer: {
-                        playerId: playerIds.green,
-                        x: 127,
-                        y: 100,
-                    },
-                    randomState: expectedSeededRandom.exportState(),
-                },
-            );
+            assert.isBelow(players.blue.physics.getPosition().x, 100);
+            assert.isAbove(players.green.physics.getPosition().x, 100 + playerRadius);
+            assert.deepEquals(state.seededRandom.exportState(), expectedSeededRandom.exportState());
         } finally {
             controller.destroy();
         }
     });
 
-    it('does not move players when their hitboxes only touch', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore();
+    it('does not move players that only touch', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
         try {
             const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
+                params: {
+                    playerId: playerIds.blue,
+                },
+                position: {
+                    x: 100,
+                    y: 100,
+                },
             });
             const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.green,
-                x: 100 + playerRadius * 2,
-                y: 100,
+                params: {
+                    playerId: playerIds.green,
+                },
+                position: {
+                    x: 100 + playerRadius * 2,
+                    y: 100,
+                },
             });
 
             await entityStore.updateAllEntities(
@@ -325,17 +312,15 @@ describe('player collisions', () => {
 
             assert.deepEquals(
                 {
-                    bluePlayer: bluePlayer.params,
-                    greenPlayer: greenPlayer.params,
+                    blue: bluePlayer.physics.getPosition(),
+                    green: greenPlayer.physics.getPosition(),
                 },
                 {
-                    bluePlayer: {
-                        playerId: playerIds.blue,
+                    blue: {
                         x: 100,
                         y: 100,
                     },
-                    greenPlayer: {
-                        playerId: playerIds.green,
+                    green: {
                         x: 100 + playerRadius * 2,
                         y: 100,
                     },
@@ -346,178 +331,225 @@ describe('player collisions', () => {
         }
     });
 
-    it('adds a quickly decaying bounce after separating colliding players', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore();
+    it('stops as soon as its controls are released', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
         try {
-            const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
+            const player = await entityStore.addEntity(PlayerEntity, {
+                params: {
+                    playerId: playerIds.blue,
+                },
+                position: {
+                    x: 500,
+                    y: 500,
+                },
             });
-            const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.green,
-                x: 100 + playerRadius,
-                y: 100,
+
+            player.params.moveDirection = {
+                x: 1,
+                y: 0,
+            };
+            await runSteps({
+                count: 5,
+                entityStore,
+                state,
+            });
+            const heldVelocity = player.physics.getVelocity();
+            player.params.moveDirection = undefined;
+            await runSteps({
+                count: 1,
+                entityStore,
+                state,
             });
 
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 0,
-                    state,
-                }),
-            );
-
-            const positionsAfterCollision = {
-                blue: bluePlayer.params.x,
-                green: greenPlayer.params.x,
-            };
-
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 20,
-                    state,
-                }),
-            );
-
-            const positionsAfterFirstBounceUpdate = {
-                blue: bluePlayer.params.x,
-                green: greenPlayer.params.x,
-            };
-
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 20,
-                    state,
-                }),
-            );
-
-            assert.isAbove(positionsAfterCollision.blue, positionsAfterFirstBounceUpdate.blue);
-            assert.isAbove(positionsAfterFirstBounceUpdate.green, positionsAfterCollision.green);
-            assert.isBelow(
-                Math.abs(positionsAfterFirstBounceUpdate.blue - bluePlayer.params.x),
-                Math.abs(positionsAfterCollision.blue - positionsAfterFirstBounceUpdate.blue),
-            );
-            assert.isBelow(
-                Math.abs(positionsAfterFirstBounceUpdate.green - greenPlayer.params.x),
-                Math.abs(positionsAfterFirstBounceUpdate.green - positionsAfterCollision.green),
+            assert.deepEquals(
+                {
+                    heldVelocity,
+                    releasedVelocity: player.physics.getVelocity(),
+                },
+                {
+                    heldVelocity: {
+                        x: 600,
+                        y: 0,
+                    },
+                    releasedVelocity: {
+                        x: 0,
+                        y: 0,
+                    },
+                },
             );
         } finally {
             controller.destroy();
         }
     });
 
-    it('clamps player positions to the shared game world', () => {
-        assert.deepEquals(
-            {
-                maximum: clampPlayer({
-                    position: {
-                        x: gameWorldSize.width + 1,
-                        y: gameWorldSize.height + 1,
-                    },
-                }),
-                minimum: clampPlayer({
-                    position: {
-                        x: -1,
-                        y: -1,
-                    },
-                }),
-                withoutOffset: clampToGameWorld({
-                    position: {
-                        x: -1,
-                        y: gameWorldSize.height + 1,
-                    },
-                }),
-            },
-            {
-                maximum: {
-                    x: gameWorldSize.width - playerRadius,
-                    y: gameWorldSize.height - playerRadius,
-                },
-                minimum: {
-                    x: playerRadius,
-                    y: playerRadius,
-                },
-                withoutOffset: {
-                    x: 0,
-                    y: gameWorldSize.height,
-                },
-            },
-        );
-    });
-
-    it('accumulates collision bounces and clears them after their durations elapse', async () => {
-        const {controller, entityStore, state} = createPlayerEntityStore();
+    it('bounces touching players a fixed distance apart, then stops them', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
         try {
-            const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.blue,
-                x: 100,
-                y: 100,
-            });
-            const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-                playerId: playerIds.green,
-                x: 100 + playerRadius,
-                y: 100,
+            const players = await addOverlappingPlayers(entityStore);
+
+            await runSteps({
+                count: 60,
+                entityStore,
+                state,
             });
 
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 0,
-                    state,
-                }),
+            /** The overlap itself pushes each player half a radius before the bounce adds ~120px. */
+            assert.isAbove(
+                players.green.physics.getPosition().x - players.blue.physics.getPosition().x,
+                230,
             );
-
-            greenPlayer.params.x = bluePlayer.params.x + playerRadius;
-
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 0,
-                    state,
-                }),
+            assert.isBelow(
+                Math.max(
+                    ...[
+                        players.blue,
+                        players.green,
+                    ].map((player) => {
+                        const velocity = player.physics.getVelocity();
+                        return Math.abs(velocity.x) + Math.abs(velocity.y);
+                    }),
+                ),
+                1,
             );
+        } finally {
+            controller.destroy();
+        }
+    });
 
-            const positionsBeforeStackedBounce = {
-                blue: bluePlayer.params.x,
-                green: greenPlayer.params.x,
-            };
+    it('bounces a player straight back off another player in a corner', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
 
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 20,
-                    state,
-                }),
-            );
-
-            assert.isAbove(Math.abs(bluePlayer.params.x - positionsBeforeStackedBounce.blue), 10);
-            assert.isAbove(Math.abs(greenPlayer.params.x - positionsBeforeStackedBounce.green), 10);
-
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 160,
-                    state,
-                }),
-            );
-
-            const positionsAfterBounceExpiry = {
-                blue: bluePlayer.params.x,
-                green: greenPlayer.params.x,
-            };
-
-            await entityStore.updateAllEntities(
-                createEntityUpdateParams({
-                    msSinceLastExecute: 20,
-                    state,
-                }),
-            );
-
-            assert.deepEquals(
-                {
-                    blue: bluePlayer.params.x,
-                    green: greenPlayer.params.x,
+        try {
+            await entityStore.addEntity(WorldBoundsEntity, {
+                position: {
+                    x: 0,
+                    y: 0,
                 },
-                positionsAfterBounceExpiry,
+            });
+            const players = {
+                cornered: await entityStore.addEntity(PlayerEntity, {
+                    params: {
+                        playerId: playerIds.green,
+                        moveDirection: {
+                            x: 1,
+                            y: -1,
+                        },
+                    },
+                    position: {
+                        x: gameWorldSize.width - playerRadius,
+                        y: playerRadius,
+                    },
+                }),
+                pushing: await entityStore.addEntity(PlayerEntity, {
+                    params: {
+                        playerId: playerIds.blue,
+                        moveDirection: {
+                            x: 1,
+                            y: 0,
+                        },
+                    },
+                    position: {
+                        x: gameWorldSize.width - 300,
+                        y: playerRadius,
+                    },
+                }),
+            };
+
+            await runSteps({
+                count: 1200,
+                entityStore,
+                state,
+            });
+
+            assert.isBelow(Math.abs(players.pushing.physics.getPosition().y - playerRadius), 0.01);
+        } finally {
+            controller.destroy();
+        }
+    });
+
+    it('does not bounce off walls', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
+
+        try {
+            await entityStore.addEntity(WorldBoundsEntity, {
+                position: {
+                    x: 0,
+                    y: 0,
+                },
+            });
+            const player = await entityStore.addEntity(PlayerEntity, {
+                params: {
+                    playerId: playerIds.blue,
+                },
+                position: {
+                    x: playerRadius * 2,
+                    y: 100,
+                },
+            });
+
+            player.params.moveDirection = {
+                x: -1,
+                y: 0,
+            };
+            await runSteps({
+                count: 30,
+                entityStore,
+                state,
+            });
+            player.params.moveDirection = undefined;
+            const releasedX = player.physics.getPosition().x;
+            await runSteps({
+                count: 30,
+                entityStore,
+                state,
+            });
+
+            /** Box2D eases a body out of the small overlap it allows with walls. */
+            assert.isBelow(Math.abs(player.physics.getPosition().x - releasedX), 1);
+        } finally {
+            controller.destroy();
+        }
+    });
+
+    it('keeps players inside the world bounds', async () => {
+        const {controller, entityStore, state} = await createPlayerEntityStore();
+
+        try {
+            await entityStore.addEntity(WorldBoundsEntity, {
+                position: {
+                    x: 0,
+                    y: 0,
+                },
+            });
+            const player = await entityStore.addEntity(PlayerEntity, {
+                params: {
+                    playerId: playerIds.blue,
+                },
+                position: {
+                    x: playerRadius * 2,
+                    y: 100,
+                },
+            });
+
+            player.physics.setVelocity({
+                x: -2000,
+                y: 0,
+            });
+            await awaitedForEach(
+                createArray(30, () => undefined),
+                async () => {
+                    await entityStore.updateAllEntities(
+                        createEntityUpdateParams({
+                            msSinceLastExecute: 0,
+                            state,
+                        }),
+                    );
+                },
             );
+
+            /** Box2D lets touching shapes overlap by a small slop distance. */
+            assert.isAtLeast(player.physics.getPosition().x, playerRadius - 1);
         } finally {
             controller.destroy();
         }

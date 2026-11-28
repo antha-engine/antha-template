@@ -1,11 +1,11 @@
-import {NavController} from '@antha/input';
+import {GamepadInputDeviceKey, InputDeviceKey, NavController} from '@antha/input';
 import {createMultiplayerId, emptyApiAndRoomConnectionState} from '@antha/multiplayer-core';
 import {
     MultiplayerControllerFrameEvent,
     P2pLockStepMultiplayerController,
 } from '@antha/multiplayer-p2p-lock-step';
 import {LocalPlayerPosition} from '@antha/util';
-import {assert, assertWrap} from '@augment-vir/assert';
+import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
 import {describe, it, testWeb} from '@augment-vir/test';
 import {html, testIdSelector} from 'element-vir';
 import {GameMenuKey, type FullGameState} from '../game-state/game-state.js';
@@ -83,6 +83,7 @@ describe(GamePauseMenu.tagName, () => {
                 gamePauseMenu,
                 testId: GamePauseMenu.testIds.restartButton,
             });
+            await waitUntil.isTrue(() => multiplayerController.isConnected());
 
             assert.deepEquals(
                 {
@@ -147,7 +148,8 @@ describe(GamePauseMenu.tagName, () => {
         const multiplayerController = new P2pLockStepMultiplayerController<MultiplayerPacket>({
             gameId: 'game-pause-menu-test',
         });
-        const gameState: ReturnType<typeof createGameState> = {
+        const gameState: ReturnType<typeof createGameState> &
+            Pick<FullGameState, 'devicePlayerMap'> = {
             ...createGameState({
                 multiplayerController,
             }),
@@ -169,6 +171,10 @@ describe(GamePauseMenu.tagName, () => {
                     },
                     playerPosition: LocalPlayerPosition.Two,
                 },
+            },
+            devicePlayerMap: {
+                [InputDeviceKey.Keyboard]: LocalPlayerPosition.One,
+                [GamepadInputDeviceKey.Gamepad1]: LocalPlayerPosition.Two,
             },
         };
         const sentPackets: MultiplayerPacket[] = [];
@@ -205,10 +211,14 @@ describe(GamePauseMenu.tagName, () => {
             assert.deepEquals(
                 {
                     menuState: gameState.menuState,
+                    devicePlayerMap: gameState.devicePlayerMap,
                     sentPackets,
                 },
                 {
                     menuState: undefined,
+                    devicePlayerMap: {
+                        [InputDeviceKey.Keyboard]: LocalPlayerPosition.One,
+                    },
                     sentPackets: [
                         {
                             playerPosition: LocalPlayerPosition.Two,

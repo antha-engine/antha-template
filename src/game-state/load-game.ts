@@ -102,7 +102,6 @@ export async function bootstrapGame({
         loadSession,
     });
     state.saveState = loadedSaveState.saveState;
-    state.bindingAssignments = defaultBindings;
     state.currentBackgroundAudio = gameAudio[GameAudioKey.GameMusic];
     state.menuState = undefined;
     state.players = {};
@@ -133,7 +132,10 @@ export async function bootstrapGame({
                     globalDeadZone: loadedSaveState.saveState.joystickDeadZone,
                 },
             }),
-            createAnthaInputBindingsMod(),
+            createAnthaInputBindingsMod({
+                bindingAssignments: defaultBindings,
+                claimPlayerOnPress: true,
+            }),
             updateEntitiesMod,
             multiplayerLockstepMod,
             gameUpdateMod,

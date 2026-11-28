@@ -8,6 +8,7 @@ import {buildUrl} from 'url-vir';
 import {DeployEnv, deployEnv} from './deploy-env.js';
 import {type FullGameState} from './game-state.js';
 import {MultiplayerPacketType, type MultiplayerPacket} from './multiplayer-packet.js';
+import {WorldBoundsEntity} from './world-bounds.entity.js';
 
 const multiplayerBackendOriginByDeployEnv: Readonly<Record<DeployEnv, string>> = {
     [DeployEnv.Dev]: buildUrl(defaultMultiplayerApiOrigin, {
@@ -19,12 +20,12 @@ const multiplayerBackendOriginByDeployEnv: Readonly<Record<DeployEnv, string>> =
 /** Keeps a failing multiplayer connection from spinning forever. */
 export const multiplayerConnectionTimeoutOptions: MultiplayerConnectionTimeoutOptions = {
     timeout: {
-        seconds: 30,
+        seconds: 5,
     },
 };
 
 /** Starts a fresh local session so players can restart without a room connection. */
-export function startLocalGame(state: Partial<FullGameState>) {
+export async function startLocalGame(state: Partial<FullGameState>) {
     const multiplayerController = getMultiplayerController(state);
 
     if (multiplayerController.isConnected()) {
@@ -32,6 +33,12 @@ export function startLocalGame(state: Partial<FullGameState>) {
     }
 
     state.entityStore?.destroyAllEntities();
+    await state.entityStore?.addEntity(WorldBoundsEntity, {
+        position: {
+            x: 0,
+            y: 0,
+        },
+    });
     state.players = {};
     multiplayerController.startSingleplayer();
 

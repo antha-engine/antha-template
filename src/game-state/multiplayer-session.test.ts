@@ -1,5 +1,4 @@
 import {AssetLoader} from '@antha/asset';
-import {EntityStore2d} from '@antha/entity-2d';
 import {createMockPixi} from '@antha/graphics-2d';
 import {createMultiplayerPlayerId, emptyApiAndRoomConnectionState} from '@antha/multiplayer-core';
 import {
@@ -8,10 +7,10 @@ import {
     type MultiplayerFramePacket,
 } from '@antha/multiplayer-p2p-lock-step';
 import {LocalPlayerPosition} from '@antha/util';
-import {assert, assertWrap} from '@augment-vir/assert';
-import {wait} from '@augment-vir/common';
+import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
 import {describe, it} from '@augment-vir/test';
 import {PlayerEntity} from '../player/player.entity.js';
+import {createEntityStore} from './game-entity.mod.js';
 import {type FullGameState} from './game-state.js';
 import {MultiplayerPacketType, type MultiplayerPacket} from './multiplayer-packet.js';
 import {
@@ -45,12 +44,10 @@ describe(startLocalGame.name, () => {
 
         try {
             startMultiplayerGame(gameState);
-            startLocalGame(gameState);
+            await startLocalGame(gameState);
             const clientId = assertWrap.isDefined(controller.getClientId());
 
-            await wait({
-                milliseconds: 5,
-            });
+            await waitUntil.isLengthAtLeast(1, () => receivedFrames);
 
             assert.deepEquals(receivedFrames, [
                 [
@@ -84,7 +81,7 @@ describe(startMultiplayerGame.name, () => {
             },
             players: {},
         };
-        const entityStore = new EntityStore2d({
+        const entityStore = await createEntityStore({
             assetLoader: new AssetLoader(),
             pixi: createMockPixi(),
             state: gameState,
@@ -94,20 +91,28 @@ describe(startMultiplayerGame.name, () => {
         controller.startSingleplayer();
         const localClientId = assertWrap.isDefined(controller.getClientId());
         const firstPlayer = await entityStore.addEntity(PlayerEntity, {
-            playerId: createMultiplayerPlayerId({
-                clientId: localClientId,
-                playerPosition: LocalPlayerPosition.One,
-            }),
-            x: 100,
-            y: 200,
+            params: {
+                playerId: createMultiplayerPlayerId({
+                    clientId: localClientId,
+                    playerPosition: LocalPlayerPosition.One,
+                }),
+            },
+            position: {
+                x: 100,
+                y: 200,
+            },
         });
         const secondPlayer = await entityStore.addEntity(PlayerEntity, {
-            playerId: createMultiplayerPlayerId({
-                clientId: localClientId,
-                playerPosition: LocalPlayerPosition.Two,
-            }),
-            x: 300,
-            y: 400,
+            params: {
+                playerId: createMultiplayerPlayerId({
+                    clientId: localClientId,
+                    playerPosition: LocalPlayerPosition.Two,
+                }),
+            },
+            position: {
+                x: 300,
+                y: 400,
+            },
         });
         const receivedFrames: Array<ReadonlyArray<MultiplayerFramePacket<MultiplayerPacket>>> = [];
 
@@ -132,9 +137,7 @@ describe(startMultiplayerGame.name, () => {
         try {
             startMultiplayerGame(gameState);
 
-            await wait({
-                milliseconds: 5,
-            });
+            await waitUntil.isLengthAtLeast(1, () => receivedFrames);
 
             assert.deepEquals(receivedFrames, [
                 [

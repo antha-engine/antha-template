@@ -83,7 +83,7 @@ export const gameUpdateMod = defineAnthaMod<
     }
 >({
     modName: 'game-update',
-    execute({state, msSinceLastExecute}) {
+    async execute({state}) {
         if (state.saveState) {
             if (state.deviceHandler) {
                 state.deviceHandler.globalDeadZone = state.saveState.joystickDeadZone;
@@ -115,13 +115,12 @@ export const gameUpdateMod = defineAnthaMod<
 
             moveLocalPlayers({
                 localClientId,
-                msSinceLastExecute,
                 state,
             });
         }
 
         if (!state.hasStartedInitialGame && state.entityStore) {
-            startLocalGame(state);
+            await startLocalGame(state);
             state.hasStartedInitialGame = true;
         }
     },

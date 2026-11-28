@@ -1,6 +1,5 @@
 import {AssetLoader} from '@antha/asset';
 import {AnthaEngine} from '@antha/engine';
-import {EntityStore2d} from '@antha/entity-2d';
 import {createMockPixi} from '@antha/graphics-2d';
 import {
     createMultiplayerPlayerId,
@@ -17,6 +16,7 @@ import {assert, assertWrap} from '@augment-vir/assert';
 import {applyBrand, SeededRandom} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
 import {PlayerEntity, playerRadius} from '../player/player.entity.js';
+import {createEntityStore} from './game-entity.mod.js';
 import {type FullGameState} from './game-state.js';
 import {multiplayerLockstepMod} from './multiplayer-lockstep.mod.js';
 import {
@@ -75,7 +75,7 @@ async function createMultiplayerSimulation(
             multiplayerLockstepMod,
         ],
     });
-    const entityStore = new EntityStore2d({
+    const entityStore = await createEntityStore({
         assetLoader: new AssetLoader(),
         pixi: createMockPixi(),
         state: engine.state,
@@ -84,14 +84,22 @@ async function createMultiplayerSimulation(
     engine.state.entityStore = entityStore;
 
     const bluePlayer = await entityStore.addEntity(PlayerEntity, {
-        playerId: playerIds.blue,
-        x: 100,
-        y: 100,
+        params: {
+            playerId: playerIds.blue,
+        },
+        position: {
+            x: 100,
+            y: 100,
+        },
     });
     const greenPlayer = await entityStore.addEntity(PlayerEntity, {
-        playerId: playerIds.green,
-        x: 100 + playerRadius * 2,
-        y: 100,
+        params: {
+            playerId: playerIds.green,
+        },
+        position: {
+            x: 100 + playerRadius * 2,
+            y: 100,
+        },
     });
 
     engine.state.players = {
@@ -180,9 +188,13 @@ describe(multiplayerLockstepMod.modName, () => {
                 [secondBluePlayerId]: {
                     clientId: applyBrand<ClientId>('c_blue'),
                     playerEntity: await simulation.entityStore.addEntity(PlayerEntity, {
-                        playerId: secondBluePlayerId,
-                        x: 500,
-                        y: 500,
+                        params: {
+                            playerId: secondBluePlayerId,
+                        },
+                        position: {
+                            x: 500,
+                            y: 500,
+                        },
                     }),
                     playerPosition: LocalPlayerPosition.Two,
                 },
@@ -213,7 +225,10 @@ describe(multiplayerLockstepMod.modName, () => {
         const joiningSimulation = await createMultiplayerSimulation();
 
         try {
-            hostSimulation.bluePlayer.params.x = 321;
+            hostSimulation.bluePlayer.physics.setPosition({
+                x: 321,
+                y: 100,
+            });
             hostSimulation.state.seededRandom?.next();
             joiningSimulation.bluePlayer.immediatelyDestroy();
 
@@ -251,12 +266,18 @@ describe(multiplayerLockstepMod.modName, () => {
         });
 
         try {
-            singleplayerSimulation.greenPlayer.params.x = 100 + playerRadius;
+            singleplayerSimulation.greenPlayer.physics.setPosition({
+                x: 100 + playerRadius,
+                y: 100,
+            });
             singleplayerSimulation.engine.dispatch(createMultiplayerFrameEvent([]));
             await singleplayerSimulation.engine.runSingleTick();
 
-            assert.isBelow(singleplayerSimulation.bluePlayer.params.x, 100);
-            assert.isAbove(singleplayerSimulation.greenPlayer.params.x, 100 + playerRadius);
+            assert.isBelow(singleplayerSimulation.bluePlayer.physics.getPosition().x, 100);
+            assert.isAbove(
+                singleplayerSimulation.greenPlayer.physics.getPosition().x,
+                100 + playerRadius,
+            );
             assert.strictEquals(singleplayerSimulation.controller.frameCount, 1);
         } finally {
             singleplayerSimulation.controller.destroy();
@@ -271,8 +292,10 @@ describe(multiplayerLockstepMod.modName, () => {
             {
                 playerPosition: LocalPlayerPosition.One,
                 type: MultiplayerPacketType.PlayerMovement,
-                x: 18,
-                y: 0,
+                direction: {
+                    x: 1,
+                    y: 0,
+                },
             },
         ] satisfies ReadonlyArray<MultiplayerPacket>;
 
@@ -288,16 +311,16 @@ describe(multiplayerLockstepMod.modName, () => {
 
             assert.deepEquals(
                 {
-                    bluePlayer: batchedSimulation.bluePlayer.params,
-                    greenPlayer: batchedSimulation.greenPlayer.params,
+                    bluePlayer: batchedSimulation.bluePlayer.physics.getPosition(),
+                    greenPlayer: batchedSimulation.greenPlayer.physics.getPosition(),
                     randomState: assertWrap
                         .isDefined(batchedSimulation.state.seededRandom)
                         .exportState(),
                     simulationTick: batchedSimulation.controller.frameCount,
                 },
                 {
-                    bluePlayer: separateSimulation.bluePlayer.params,
-                    greenPlayer: separateSimulation.greenPlayer.params,
+                    bluePlayer: separateSimulation.bluePlayer.physics.getPosition(),
+                    greenPlayer: separateSimulation.greenPlayer.physics.getPosition(),
                     randomState: assertWrap
                         .isDefined(separateSimulation.state.seededRandom)
                         .exportState(),
@@ -314,8 +337,6 @@ describe(multiplayerLockstepMod.modName, () => {
                     2,
                 ],
             );
-            assert.isBelow(batchedSimulation.bluePlayer.params.x, 100);
-            assert.isAbove(batchedSimulation.greenPlayer.params.x, 100 + playerRadius * 2);
         } finally {
             batchedSimulation.controller.destroy();
             batchedSimulation.entityStore.destroy();

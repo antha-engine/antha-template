@@ -1,6 +1,5 @@
 import {AssetLoader} from '@antha/asset';
 import {AnthaEngine} from '@antha/engine';
-import {EntityStore2d} from '@antha/entity-2d';
 import {createMockPixi} from '@antha/graphics-2d';
 import {InputDeviceHandler} from '@antha/input';
 import {createMultiplayerPlayerId, emptyApiAndRoomConnectionState} from '@antha/multiplayer-core';
@@ -9,6 +8,7 @@ import {LocalPlayerPosition} from '@antha/util';
 import {assert, assertWrap} from '@augment-vir/assert';
 import {describe, it} from '@augment-vir/test';
 import {PlayerEntity} from '../player/player.entity.js';
+import {createEntityStore} from './game-entity.mod.js';
 import {type FullGameState} from './game-state.js';
 import {gameUpdateMod} from './game-update.mod.js';
 import {type MultiplayerPacket} from './multiplayer-packet.js';
@@ -62,7 +62,7 @@ describe(gameUpdateMod.modName, () => {
                 gameUpdateMod,
             ],
         });
-        const entityStore = new EntityStore2d({
+        const entityStore = await createEntityStore({
             assetLoader: new AssetLoader(),
             pixi: createMockPixi(),
             state: engine.state,
@@ -77,9 +77,13 @@ describe(gameUpdateMod.modName, () => {
                 [playerTwoId]: {
                     clientId: localClientId,
                     playerEntity: await entityStore.addEntity(PlayerEntity, {
-                        playerId: playerTwoId,
-                        x: 100,
-                        y: 100,
+                        params: {
+                            playerId: playerTwoId,
+                        },
+                        position: {
+                            x: 100,
+                            y: 100,
+                        },
                     }),
                     playerPosition: LocalPlayerPosition.Two,
                 },

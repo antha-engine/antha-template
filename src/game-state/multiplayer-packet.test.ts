@@ -11,8 +11,8 @@ import {
     type P2pLockStepMessage,
 } from '@antha/multiplayer-p2p-lock-step';
 import {LocalPlayerPosition} from '@antha/util';
-import {assert, assertWrap} from '@augment-vir/assert';
-import {getEnumValues, wait, type MaybePromise} from '@augment-vir/common';
+import {assert, assertWrap, waitUntil} from '@augment-vir/assert';
+import {getEnumValues, type MaybePromise} from '@augment-vir/common';
 import {describe, it} from '@augment-vir/test';
 import {MultiplayerPacketType, type MultiplayerPacket} from './multiplayer-packet.js';
 
@@ -153,9 +153,7 @@ describe(MultiplayerPacketType.SpawnPlayer, () => {
 
         try {
             controller.act(packets);
-            await wait({
-                milliseconds: 5,
-            });
+            await waitUntil.isLengthAtLeast(1, () => receivedFrames);
 
             assert.deepEquals(receivedFrames, [
                 packets.map((packet) => {
@@ -180,6 +178,7 @@ describe(MultiplayerPacketType.SpawnPlayer, () => {
                 gameId: 'antha-template-p2p-player-test',
             });
             const member = new P2pLockStepMultiplayerController<MultiplayerPacket>({
+                bufferedFrameCount: 0,
                 gameId: 'antha-template-p2p-player-test',
             });
             const receivedFrames: Array<ReadonlyArray<MultiplayerFramePacket<MultiplayerPacket>>> =
