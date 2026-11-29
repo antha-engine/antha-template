@@ -1,10 +1,6 @@
 import {defineAnthaMod} from '@antha/engine';
-import {
-    findMatchingGamepadModel,
-    getGamepadInputIcons,
-    keyboardInputIcons,
-} from '@antha/gamepad-type';
-import {getUnclaimedDevices, InputDeviceType} from '@antha/input';
+import {getGamepadInputIcons, keyboardInputIcons} from '@antha/gamepad-type';
+import {getUnclaimedDevices, InputDeviceType, readGamepadMatcher} from '@antha/input';
 import {getObjectTypedValues} from '@augment-vir/common';
 import {html} from 'element-vir';
 import {type ViraIconSvg} from 'vira';
@@ -17,11 +13,9 @@ import {JoinPrompt} from './join-prompt.element.js';
  * controller's button. Identical devices share one icon set.
  */
 export function getJoinIconSets(
-    state: Readonly<
-        Pick<
-            Partial<FullGameState>,
-            'currentInputDevices' | 'devicePlayerMap' | 'gamepadBrandMap' | 'gamepadModelMap'
-        >
+    state: Pick<
+        Partial<FullGameState>,
+        'currentInputDevices' | 'devicePlayerMap' | 'gamepadMatcher'
     >,
 ) {
     return getUnclaimedDevices(state)
@@ -31,11 +25,7 @@ export function getJoinIconSets(
             }
 
             return getGamepadInputIcons({
-                ...findMatchingGamepadModel({
-                    gamepad: device,
-                    gamepadBrandMap: state.gamepadBrandMap,
-                    gamepadModelMap: state.gamepadModelMap,
-                }),
+                ...readGamepadMatcher(state).findModel(device),
                 input: joinGamepadInput,
             });
         })
